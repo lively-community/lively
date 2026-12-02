@@ -2,7 +2,9 @@
 <p align="center">
   <img alt="Files Logo" src="resources/figma_promo_16x9.jpg" width="450" />
   <h2 align="center">Lively Wallpaper</h2>
-  <p align="center"><a href="https://livelywallpaper.net">livelywallpaper.net</a></p>
+  <p align="center">
+    <a href="https://livelywallpaper.net"><img alt="Website: livelywallpaper.net" src="https://img.shields.io/badge/Website-livelywallpaper.net-2ea44f?style=for-the-badge&logo=googlechrome&logoColor=white" height="40"></a>
+  </p>
 </p>
 
 [![GitHub release](https://img.shields.io/github/release/rocksdanister/lively/all.svg)](https://github.com/rocksdanister/lively/releases)
@@ -22,6 +24,8 @@
 <img src="/resources/main_preview.gif" width="600" height="338"/>
 
 Animated desktop wallpapers, bring your desktop to life!
+
+**Official website: [livelywallpaper.net](https://livelywallpaper.net)**
 
 #### Join Discussions:
 * <a href="https://www.reddit.com/r/LivelyWallpaper/">Reddit</a>
@@ -75,6 +79,8 @@ Animated desktop wallpapers, bring your desktop to life!
 
 **_Lively is not officially affiliated with Unity technologies, godot, shadertoy;_**
 ## Download
+##### Website: [livelywallpaper.net](https://livelywallpaper.net)
+
 ##### Microsoft Store (Windows 10 1809 or above)
 
 [<img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" width="142px" height="52px">](https://apps.microsoft.com/store/detail/9NTM2QC6QWS7)
