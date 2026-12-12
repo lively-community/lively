@@ -5,6 +5,7 @@ using Lively.Models.Enums;
 using Lively.Models.Message;
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -36,6 +37,7 @@ namespace Lively.Core.Wallpapers
         private readonly CancellationTokenSource ctsProcessWait = new CancellationTokenSource();
         private Task<IntPtr> processWaitTask;
         private readonly Process process;
+        private ApplicationPlaybackPipe playbackPipe;
         private static int globalCount;
         private readonly int uniqueId;
         private readonly int timeOut;
@@ -93,51 +95,9 @@ namespace Lively.Core.Wallpapers
             Terminate();
         }
 
-        public void Pause()
-        {
-            if (process != null)
-            {
-                //method 0, issue: does not work with every pgm
-                //NativeMethods.DebugActiveProcess((uint)Proc.Id);
+        public void Pause() => playbackPipe?.SetPaused(true);
 
-                //method 1, issue: resume taking time ?!
-                //NativeMethods.NtSuspendProcess(Proc.Handle);
-
-                //method 2, issue: deadlock/thread issue
-                /*
-                try
-                {
-                    ProcessSuspend.SuspendAllThreads(this);
-                    //thread buggy noise otherwise?!
-                    VolumeMixer.SetApplicationMute(Proc.Id, true);
-                }
-                catch { }
-                */
-            }
-        }
-
-        public void Play()
-        {
-            if (process != null)
-            {
-                //method 0, issue: does not work with every pgm
-                //NativeMethods.DebugActiveProcessStop((uint)Proc.Id);
-
-                //method 1, issue: resume taking time ?!
-                //NativeMethods.NtResumeProcess(Proc.Handle);
-
-                //method 2, issue: deadlock/thread issue
-                /*
-                try
-                {
-                    ProcessSuspend.ResumeAllThreads(this);
-                    //thread buggy noise otherwise?!
-                    VolumeMixer.SetApplicationMute(Proc.Id, false);
-                }
-                catch { }
-                */
-            }
-        }
+        public void Play() => playbackPipe?.SetPaused(false);
 
         public async Task ShowAsync()
         {
@@ -146,6 +106,7 @@ namespace Lively.Core.Wallpapers
 
             try
             {
+                ConfigurePlaybackPipe();
                 process.Exited += Proc_Exited;
                 process.Start();
                 Pid = process.Id;
@@ -174,6 +135,7 @@ namespace Lively.Core.Wallpapers
 
         private void Proc_Exited(object sender, EventArgs e)
         {
+            Interlocked.Exchange(ref playbackPipe, null)?.Dispose();
             Logger.Info($"Program{uniqueId}: Process exited with exit code: {process?.ExitCode}");
             process?.Dispose();
             IsExited = true;
@@ -182,6 +144,7 @@ namespace Lively.Core.Wallpapers
 
         public void Terminate()
         {
+            Interlocked.Exchange(ref playbackPipe, null)?.Dispose();
             if (IsExited)
                 return;
 
@@ -190,6 +153,25 @@ namespace Lively.Core.Wallpapers
                 process.Kill();
             }
             catch { }
+        }
+
+        private void ConfigurePlaybackPipe()
+        {
+            var environment = process.StartInfo.Environment;
+            environment.Remove(ApplicationPlaybackPipe.EnvironmentVariable);
+            if (!Model.LivelyInfo.AppPlaybackEvents)
+                return;
+
+            try
+            {
+                var pipe = new ApplicationPlaybackPipe();
+                playbackPipe = pipe;
+                environment[ApplicationPlaybackPipe.EnvironmentVariable] = pipe.Name;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Logger.Warn(error, $"Program{uniqueId}: Could not start wallpaper playback notifications.");
+            }
         }
 
         public void SetVolume(int volume)

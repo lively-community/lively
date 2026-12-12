@@ -19,6 +19,7 @@ namespace Lively.Models
         public WallpaperType Type { get; set; }
         public string FileName { get; set; }
         public string Arguments { get; set; } //start commandline args
+        public bool AppPlaybackEvents { get; set; }
         public bool IsAbsolutePath { get; set; } //for auto-generated tile: true, user opened wp's.. FileName will be full file path.
         public string Id { get; set; } //gallery wallpaper id
         public List<string> Tags { get; set; }
@@ -55,6 +56,7 @@ namespace Lively.Models
             Contact = info.Contact;
             License = info.License;
             Arguments = info.Arguments;
+            AppPlaybackEvents = info.AppPlaybackEvents;
             IsAbsolutePath = info.IsAbsolutePath;
             Id = info.Id;
             Tags = info.Tags;
