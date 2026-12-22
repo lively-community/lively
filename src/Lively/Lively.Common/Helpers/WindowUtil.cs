@@ -196,6 +196,23 @@ namespace Lively.Common.Helpers
             return NativeMethods.SetParent(child, parent) != IntPtr.Zero;
         }
 
+        /// <summary>
+        /// Checks whether the window or any of its descendants has the system keyboard focus,
+        /// in which case Windows is already delivering key messages to it.
+        /// </summary>
+        public static bool HasKeyboardFocus(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero)
+                return false;
+
+            var info = new NativeMethods.GUITHREADINFO { cbSize = Marshal.SizeOf<NativeMethods.GUITHREADINFO>() };
+            // 0 = foreground thread, the only one receiving keyboard input.
+            if (!NativeMethods.GetGUIThreadInfo(0, ref info) || info.hwndFocus == IntPtr.Zero)
+                return false;
+
+            return info.hwndFocus == hwnd || NativeMethods.IsChild(hwnd, info.hwndFocus);
+        }
+
         public static IntPtr GetLastChildWindow(IntPtr parent)
         {
             IntPtr lastChild = IntPtr.Zero;
