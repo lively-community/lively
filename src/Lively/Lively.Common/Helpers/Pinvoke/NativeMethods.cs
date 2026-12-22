@@ -1685,6 +1685,32 @@ namespace Lively.Common.Helpers.Pinvoke
         [DllImport("User32.dll")]
         public static extern int SetForegroundWindow(IntPtr point);
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct GUITHREADINFO
+        {
+            public int cbSize;
+            public uint flags;
+            public IntPtr hwndActive;
+            public IntPtr hwndFocus;
+            public IntPtr hwndCapture;
+            public IntPtr hwndMenuOwner;
+            public IntPtr hwndMoveSize;
+            public IntPtr hwndCaret;
+            public RECT rcCaret;
+        }
+
+        /// <summary>
+        /// Retrieves information about the active window or a specified GUI thread.
+        /// </summary>
+        /// <param name="idThread">Thread identifier, 0 for the foreground thread.</param>
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
         #endregion keyboard
 
         #region Pause

@@ -1238,6 +1238,11 @@ namespace Lively.Core
                     if (wallpaper.Category.IsDeviceInputAllowed() &&
                         (display.Equals(wallpaper.Screen) || userSettings.Settings.WallpaperArrangement == WallpaperArrangement.span))
                     {
+                        // Raised desktop: wallpaper is a child of the foreground window (Progman), so clicking it can give it real
+                        // keyboard focus. Windows is then already sending the keys, forwarding them as well causes double input.
+                        if (WindowUtil.HasKeyboardFocus(wallpaper.InputHandle))
+                            continue;
+
                         InputUtil.ForwardMessageKeyboard(wallpaper.InputHandle, e.WindowMessage, e.VirtualKey, e.ScanCode, e.IsKeyDown);
                     }
                 }
