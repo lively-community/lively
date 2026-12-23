@@ -72,6 +72,7 @@ namespace Lively.Models
         public DisplayMonitor SelectedDisplay { get; set; }
         public LivelyGUIState UIMode { get; set; }
         public string WallpaperDir { get; set; }
+        public string ModelGalleryFolderPath { get; set; }
         public bool WallpaperDirMoveExistingWallpaperNewDir { get; set; }
         public bool SysTrayIcon { get; set; }
         public bool AutoDetectOnlineStreams { get; set; }
@@ -193,6 +194,7 @@ namespace Lively.Models
             DisplayIdentification = DisplayIdentificationMode.deviceId;
             UIMode = LivelyGUIState.normal;
             WallpaperDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lively Wallpaper", "Library");
+            ModelGalleryFolderPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lively Wallpaper", "3D Models");
             WallpaperDirMoveExistingWallpaperNewDir = true;
             SysTrayIcon = true;
             WebDebugPort = string.Empty;
