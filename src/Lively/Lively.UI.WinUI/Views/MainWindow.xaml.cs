@@ -30,6 +30,10 @@ namespace Lively.UI.WinUI
         private readonly ICommandsClient commands;
         private readonly IMainNavigator navigator;
         private readonly IResourceService i18n;
+        private Visibility defaultTitleBarVisibility;
+        private AppWindowPresenterKind? previousPresenterKind;
+        private Visibility? previousTitleBarVisibility;
+        private bool? previousNavigationPaneVisibility;
 
         public MainWindow(IDesktopCoreClient desktopCore,
             MainViewModel mainVm,
@@ -74,9 +78,31 @@ namespace Lively.UI.WinUI
                 AppTitleBar.Visibility = Visibility.Collapsed;
                 this.UseImmersiveDarkModeEx(userSettings.Settings.ApplicationTheme == AppTheme.Dark);
             }
+            defaultTitleBarVisibility = AppTitleBar.Visibility;
 
             desktopCore.WallpaperChanged += DesktopCore_WallpaperChanged;
             _ = StdInListener();
+        }
+
+        public void SetModelGalleryFullscreen(bool enabled)
+        {
+            if (enabled)
+            {
+                previousPresenterKind = AppWindow.Presenter.Kind;
+                previousTitleBarVisibility = AppTitleBar.Visibility;
+                previousNavigationPaneVisibility = navView.IsPaneVisible;
+                AppTitleBar.Visibility = Visibility.Collapsed;
+                navView.IsPaneVisible = false;
+                AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+                return;
+            }
+
+            AppWindow.SetPresenter(previousPresenterKind ?? AppWindowPresenterKind.Overlapped);
+            navView.IsPaneVisible = previousNavigationPaneVisibility ?? true;
+            AppTitleBar.Visibility = previousTitleBarVisibility ?? defaultTitleBarVisibility;
+            previousPresenterKind = null;
+            previousTitleBarVisibility = null;
+            previousNavigationPaneVisibility = null;
         }
 
         private void DesktopCore_WallpaperChanged(object sender, EventArgs e)

@@ -9,6 +9,7 @@
         settingsPerformance,
         settingsWallpaper,
         settingsScreensaver,
-        settingsSystem
+        settingsSystem,
+        modelGallery
     }
 }
