@@ -2,7 +2,6 @@
 using Lively.Common;
 using Lively.Common.Extensions;
 using Lively.Common.Helpers;
-using Lively.Common.Helpers.Pinvoke;
 using Lively.Common.JsonConverters;
 using Lively.Common.Services;
 using Lively.Models.Enums;
@@ -17,6 +16,7 @@ using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using WebView = Microsoft.Web.WebView2.WinForms.WebView2;
@@ -27,9 +27,15 @@ namespace Lively.Player.WebView2
     {
         private WebView webView;
         private StartArgs startArgs;
-        private bool isPaused = false;
+        private volatile bool isPaused;
         private bool isVideoStream = false;
-        private int cefD3DRenderingSubProcessId;
+        private readonly SemaphoreSlim playbackLock = new SemaphoreSlim(1, 1);
+        private bool requestedPause;
+        private bool changingPlayback;
+        private bool isFrozen;
+        private bool canFreeze = true;
+        private byte[] pausedJpeg;
+        private bool? restoreMute;
 
         private bool initializedServices = false; //delay API init till loaded page
         private IAudioVisualizerService visualizerService;
@@ -267,11 +273,6 @@ namespace Lively.Player.WebView2
 
         private void CoreWebView2_ProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
         {
-            // Expected behavior: DebugActiveProcess(CEF_D3DRenderingSubProcess)
-            // Ref: https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2processfailedkind
-            if (isPaused && e.Reason == CoreWebView2ProcessFailedReason.Unresponsive)
-                return;
-
             e.Reason.ToString().SendError(SendToParent, "CoreWebView2 process failed");
         }
 
@@ -294,6 +295,7 @@ namespace Lively.Player.WebView2
 
         private async void WebView_NavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
         {
+            pausedJpeg = null;
             // Restore default.
             webView.DefaultBackgroundColor = Color.White;
 
@@ -302,9 +304,6 @@ namespace Lively.Player.WebView2
                 e.WebErrorStatus.ToString().SendError(SendToParent, "WebView navigation failed");
                 return;
             }
-
-            if (!webView.TryGetCefD3DRenderingSubProcessId(out cefD3DRenderingSubProcessId))
-                "Failed to retrieve GetCefD3DRenderingSubProcessId".SendError(SendToParent);
 
             switch (startArgs.Type)
             {
@@ -393,33 +392,6 @@ namespace Lively.Player.WebView2
             }
         }
 
-        /// <summary>
-        /// Resumes the suspended CEF Direct3D rendering subprocess by detaching the debugger.
-        /// Must be called on the same thread that previously attached, since debugger state is thread-specific.
-        /// </summary>
-        private void ResumeRenderingSubProcess()
-        {
-            if (cefD3DRenderingSubProcessId == 0)
-                return;
-
-            _ = NativeMethods.DebugActiveProcessStop((uint)cefD3DRenderingSubProcessId);
-        }
-
-        /// <summary>
-        /// Suspends the CEF Direct3D rendering subprocess by attaching a debugger.
-        /// Must be called on the same thread to ensure proper detachment later.
-        /// </summary>
-        private void SuspendRenderingSubProcess()
-        {
-            // The "System Idle Process" is given process ID 0, Kernel is 1.
-            if (cefD3DRenderingSubProcessId == 0)
-                return;
-
-            // DebugSetProcessKillOnExit by default is TRUE.
-            // Ref: https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-debugsetprocesskillonexit
-            _ = NativeMethods.DebugActiveProcess((uint)cefD3DRenderingSubProcessId);
-        }
-
         public async Task ListenToParent()
         {
             if (IsDebugging)
@@ -504,21 +476,22 @@ namespace Lively.Player.WebView2
                     //}
                     break;
                 case MessageType.cmd_suspend:
-                    await HandleSuspend();
-                    break;
                 case MessageType.cmd_resume:
-                    await HandleResume();
+                    await SetPlaybackPausedAsync(obj.Type == MessageType.cmd_suspend);
                     break;
                 case MessageType.cmd_volume:
                     var vc = (LivelyVolumeCmd)obj;
-                    webView.CoreWebView2.IsMuted = vc.Volume == 0;
+                    if (restoreMute.HasValue)
+                        restoreMute = vc.Volume == 0;
+                    else
+                        webView.CoreWebView2.IsMuted = vc.Volume == 0;
                     break;
                 case MessageType.cmd_screenshot:
                     var success = true;
                     var scr = (LivelyScreenshotCmd)obj;
                     try
                     {
-                        await webView.CaptureScreenshot(scr.Format, scr.FilePath);
+                        await CaptureWallpaperAsync(scr);
                     }
                     catch (Exception ie)
                     {
@@ -579,39 +552,149 @@ namespace Lively.Player.WebView2
             }
         }
 
-        private async Task HandleSuspend()
+        // The IPC callbacks run on the UI thread but can overlap across awaits.
+        // Never suspend the GPU process: its child window must still dispatch messages.
+        private async Task SetPlaybackPausedAsync(bool pause)
         {
-            SuspendRenderingSubProcess();
-            if (!isPaused)
-            {
-                if (startArgs.PauseWebMedia || isVideoStream)
-                    await webView.TryPauseMedia();
+            // The host repeats its policy on a timer. Keep just the latest request.
+            requestedPause = pause;
+            if (changingPlayback || pause == isPaused)
+                return;
 
-                if (startArgs.PauseEvent)
-                    await webView.ExecuteScriptFunctionAsync("livelyWallpaperPlaybackChanged",
-                        JsonConvert.SerializeObject(new WallpaperPlaybackState() { IsPaused = true }),
-                        Formatting.Indented);
+            changingPlayback = true;
+            await playbackLock.WaitAsync();
+            try
+            {
+                while (requestedPause != isPaused && !IsDisposed && !Disposing)
+                    await ApplyPlaybackAsync(requestedPause);
             }
-            isPaused = true;
+            finally
+            {
+                changingPlayback = false;
+                playbackLock.Release();
+            }
         }
 
-        private async Task HandleResume()
+        private async Task ApplyPlaybackAsync(bool pause)
         {
-            ResumeRenderingSubProcess();
-            if (isPaused)
+            if (!pause)
+                await SetPageFrozenAsync(false);
+
+            if (startArgs.PauseWebMedia || isVideoStream)
             {
-                if (startArgs.PauseWebMedia || isVideoStream)
+                if (pause)
+                    await webView.TryPauseMedia();
+                else
                     await webView.TryPlayMedia();
-
-                if (startArgs.PauseEvent)
-                    await webView.ExecuteScriptFunctionAsync("livelyWallpaperPlaybackChanged",
-                            JsonConvert.SerializeObject(new WallpaperPlaybackState() { IsPaused = false }),
-                            Formatting.Indented);
-
-                if (startArgs.NowPlaying)
-                    await webView.ExecuteScriptFunctionAsync("livelyCurrentTrack", JsonConvert.SerializeObject(nowPlayingService?.CurrentTrack, Formatting.Indented));
             }
-            isPaused = false;
+
+            if (startArgs.PauseEvent)
+                await NotifyPlaybackAsync(pause);
+
+            isPaused = pause;
+            pausedJpeg = null;
+            if (pause)
+                await SetPageFrozenAsync(true);
+            else if (startArgs.NowPlaying)
+                await webView.ExecuteScriptFunctionAsync("livelyCurrentTrack", JsonConvert.SerializeObject(nowPlayingService?.CurrentTrack, Formatting.Indented));
+        }
+
+        private Task NotifyPlaybackAsync(bool pause)
+        {
+            return webView.ExecuteScriptFunctionAsync("livelyWallpaperPlaybackChanged",
+                JsonConvert.SerializeObject(new WallpaperPlaybackState() { IsPaused = pause }),
+                Formatting.Indented);
+        }
+
+        private async Task SetPageFrozenAsync(bool freeze)
+        {
+            if (!canFreeze || freeze == isFrozen)
+                return;
+
+            try
+            {
+                var args = freeze ? "{\"state\":\"frozen\"}" : "{\"state\":\"active\"}";
+                await webView.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.setWebLifecycleState", args);
+                isFrozen = freeze;
+            }
+            catch (Exception ex) when (freeze)
+            {
+                // Older runtimes may lack this experimental CDP command. Media
+                // and opted-in playback notifications still work in that case.
+                canFreeze = false;
+                ex.SendError(SendToParent, "WebView2 page freeze unavailable");
+            }
+        }
+
+        // Page.captureScreenshot can wait indefinitely for the next paint on a
+        // frozen page. Cache one JPEG per pause so repeated requests stay still.
+        private async Task CaptureWallpaperAsync(LivelyScreenshotCmd request)
+        {
+            if (!await playbackLock.WaitAsync(500))
+                throw new TimeoutException("Wallpaper playback is busy.");
+
+            try
+            {
+                if (isPaused && request.Format == ScreenshotFormat.jpeg && pausedJpeg != null)
+                {
+                    File.WriteAllBytes(request.FilePath, pausedJpeg);
+                    return;
+                }
+
+                var bytes = await CaptureFrameAsync(request.Format);
+                if (isPaused && request.Format == ScreenshotFormat.jpeg)
+                    pausedJpeg = bytes;
+                DevToolsExtensions.SaveScreenshot(request.Format, request.FilePath, bytes);
+            }
+            finally
+            {
+                playbackLock.Release();
+            }
+        }
+
+        private async Task<byte[]> CaptureFrameAsync(ScreenshotFormat format)
+        {
+            try
+            {
+                if (isPaused)
+                {
+                    restoreMute = webView.CoreWebView2.IsMuted;
+                    webView.CoreWebView2.IsMuted = true;
+                    await SetPageFrozenAsync(false);
+                    // An opted-in wallpaper may have stopped its own render loop.
+                    if (startArgs.PauseEvent)
+                        await NotifyPlaybackAsync(false);
+                }
+
+                // Leave time for the host's five-second screenshot deadline.
+                var capture = webView.CaptureScreenshot(format);
+                if (await Task.WhenAny(capture, Task.Delay(4000)) != capture)
+                    throw new TimeoutException("WebView2 did not return a frame.");
+
+                return Convert.FromBase64String(await capture);
+            }
+            finally
+            {
+                if (restoreMute.HasValue && !IsDisposed && !Disposing)
+                {
+                    try
+                    {
+                        if (!isFrozen)
+                        {
+                            if (startArgs.PauseEvent)
+                                await NotifyPlaybackAsync(true);
+                            if (startArgs.PauseWebMedia || isVideoStream)
+                                await webView.TryPauseMedia();
+                            await SetPageFrozenAsync(true);
+                        }
+                    }
+                    finally
+                    {
+                        webView.CoreWebView2.IsMuted = restoreMute.Value;
+                        restoreMute = null;
+                    }
+                }
+            }
         }
 
         private async Task RestoreLivelyProperties(string propertyPath)
